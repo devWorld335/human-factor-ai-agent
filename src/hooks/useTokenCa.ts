@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { TOKEN_CA } from "../data/site";
+import { CA_STREAM_URL, TOKEN_CA } from "../data/site";
 
 export type LiveToken = {
   address: string;
@@ -13,60 +13,69 @@ const fallback: LiveToken = {
   chain: TOKEN_CA.chain,
 };
 
+const RECONNECT_MS = 5_000;
+
 let current = fallback;
 const listeners = new Set<(token: LiveToken) => void>();
-let timer = 0;
+let source: EventSource | null = null;
+let retryTimer = 0;
 
 function apply(token: LiveToken) {
-  if (token.address === current.address && token.name === current.name) return;
+  if (token.address === current.address && token.name === current.name && token.chain === current.chain) return;
   current = token;
   for (const listener of listeners) listener(current);
 }
 
-async function pull() {
+function onMessage(event: MessageEvent<string>) {
   try {
-    // /api/ca is https://www.human-factor.site/api/ca once the Vercel rewrite is deployed.
-    const response = await fetch("/api/ca", { cache: "no-store" });
-    if (!response.ok) return;
-    const data = (await response.json()) as { address?: unknown; name?: unknown };
-    const address = typeof data.address === "string" ? data.address.trim() : "";
-    const name = typeof data.name === "string" ? data.name.trim() : "";
+    const data = JSON.parse(event.data) as { address?: unknown; name?: unknown; chain?: unknown };
     apply({
-      address: address || fallback.address,
-      name: name || fallback.name,
-      chain: fallback.chain,
+      address: text(data.address) || fallback.address,
+      name: text(data.name) || fallback.name,
+      chain: text(data.chain) || fallback.chain,
     });
   } catch {
-    // Keep the last address when the endpoint is briefly unreachable.
+    // Keep the last address if a message cannot be read.
   }
 }
 
-function start() {
-  if (timer) return;
-  void pull();
-  timer = window.setInterval(() => void pull(), 15_000);
-  document.addEventListener("visibilitychange", onVisible);
+/**
+ * One shared connection for the whole page. The backend sends the CA as soon as it connects
+ * and again the moment data/ca.json changes, so there is no polling.
+ */
+function connect() {
+  if (source) return;
+  window.clearTimeout(retryTimer);
+  source = new EventSource(CA_STREAM_URL);
+  source.onmessage = onMessage;
+  source.onerror = () => {
+    // The browser retries a dropped stream by itself. It gives up only when the server
+    // answers with an error (for example while it restarts), so try again shortly.
+    if (source?.readyState !== EventSource.CLOSED) return;
+    disconnect();
+    retryTimer = window.setTimeout(connect, RECONNECT_MS);
+  };
 }
 
-function stop() {
-  window.clearInterval(timer);
-  timer = 0;
-  document.removeEventListener("visibilitychange", onVisible);
+function disconnect() {
+  window.clearTimeout(retryTimer);
+  source?.close();
+  source = null;
 }
 
-function onVisible() {
-  if (document.visibilityState === "visible") void pull();
+function text(value: unknown) {
+  return typeof value === "string" ? value.trim() : "";
 }
 
 export function useTokenCa(): LiveToken {
   const [token, setToken] = useState(current);
   useEffect(() => {
     listeners.add(setToken);
-    start();
+    connect();
     setToken(current);
     return () => {
       listeners.delete(setToken);
-      if (listeners.size === 0) stop();
+      if (listeners.size === 0) disconnect();
     };
   }, []);
   return token;

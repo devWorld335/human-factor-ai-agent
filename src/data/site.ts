@@ -69,12 +69,20 @@ export const HERO_PHASES: HeroPhase[] = [
 
 export const STORY_STAGES = ["MEET", "UNDERSTAND", "THINK", "ACT", "CONNECT"];
 
-/** Shown until /api/ca returns an address and name. */
+/** Shown until the backend sends the CA from its data/ca.json. */
 export const TOKEN_CA = {
   symbol: "HFT",
   chain: "BSC",
   address: "0x0000000000000000000000000000000000007777",
 };
+
+/**
+ * Live CA updates. In production the browser connects straight to the backend,
+ * because the Vercel rewrite can cut off long-lived streams. In dev, Vite proxies /api.
+ */
+export const CA_STREAM_URL = import.meta.env.DEV
+  ? "/api/ca/stream"
+  : "https://humanfactor.45.61.176.188.sslip.io/api/ca/stream";
 
 /** Capability chips around the hero robot: [reaction key, label, phase to jump to]. */
 export const HERO_ANNOTATIONS: [string, string, number][] = [
